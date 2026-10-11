@@ -35,3 +35,6 @@ Thumbs.db
 # NPM / Yarn
 npm-debug.log*
 yarn-error.log
+
+# Build artifacts
+*.tsbuildinfo
