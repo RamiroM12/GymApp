@@ -15,6 +15,10 @@ namespace GymApp.Models
         public string Apellido { get; set; }
 
         [MaxLength(20)]
+        [Display(Name = "DNI")]
+        public string Dni { get; set; } = string.Empty;  // NUEVO CAMPO
+
+        [MaxLength(20)]
         public string Telefono { get; set; }
 
         [EmailAddress]

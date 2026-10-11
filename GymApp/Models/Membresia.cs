@@ -13,10 +13,17 @@ namespace GymApp.Models
         public int TipoMembresiaId { get; set; }
 
         [Required]
-        public DateTime FechaInicio { get; set; }
+        /// Fecha de inicio como fecha de CALENDARIO (sin hora).
+        /// El dominio trata la membresía por días corridos, no por instante.
+        /// Usar DateTime + DateTime.UtcNow contaminaba la columna con la hora
+        /// UTC y corría los límites un día.
+        /// </summary>
+        public DateOnly FechaInicio { get; set; }
 
-        [Required]
-        public DateTime FechaFin { get; set; }
+        /// <summary>
+        /// Fecha de fin como fecha de CALENDARIO (sin hora). Ver FechaInicio.
+        /// </summary>
+        public DateOnly FechaFin { get; set; }
 
         public bool Activa { get; set; } = true;
 

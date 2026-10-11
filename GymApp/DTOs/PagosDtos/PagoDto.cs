@@ -14,6 +14,7 @@ namespace GymApp.DTOs.PagosDtos
         public string Estado { get; set; }
 
         public string? ClienteNombre { get; set; }
+        public string? ClienteDni { get; set; }
         public string? MembresiaTipo { get; set; }
         public string? MetodoPagoNombre { get; set; }
     }

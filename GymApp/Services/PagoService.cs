@@ -70,6 +70,7 @@ namespace GymApp.Services
                 Descripcion = pago.Descripcion,
                 Estado = pago.Estado,
                 ClienteNombre = $"{cliente.Nombre} {cliente.Apellido}",
+                ClienteDni = cliente.Dni,
                 MembresiaTipo = membresia.TipoMembresia.Nombre,
                 MetodoPagoNombre = metodoPago.Nombre
             };
@@ -131,6 +132,7 @@ namespace GymApp.Services
                 Descripcion = pago.Descripcion,
                 Estado = pago.Estado,
                 ClienteNombre = pago.Cliente != null ? $"{pago.Cliente.Nombre} {pago.Cliente.Apellido}" : null,
+                ClienteDni = pago.Cliente?.Dni,
                 MembresiaTipo = pago.Membresia?.TipoMembresia?.Nombre,
                 MetodoPagoNombre = pago.MetodoPago?.Nombre
             };

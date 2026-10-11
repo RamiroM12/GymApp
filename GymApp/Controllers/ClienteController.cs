@@ -1,7 +1,8 @@
 ﻿using GymApp.DTOs.ClientesDtos;
+using GymApp.DTOs;
 using GymApp.Services;
-using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
+using GymApp.Models;
 
 namespace GymApp.Controllers
 {
@@ -14,6 +15,14 @@ namespace GymApp.Controllers
         public ClienteController(IClienteService clienteService)
         {
             _clienteService = clienteService;
+        }
+
+        // Nuevo endpoint: GET api/clientes/{id}/estado
+        [HttpGet("GetEstado/{id}")]
+        public async Task<ActionResult<EstadosMembresia>> GetEstado(int id)
+        {
+            var estado = await _clienteService.ObtenerEstadoCliente(id);
+            return Ok(estado);
         }
 
         // get all clientes
@@ -35,6 +44,36 @@ namespace GymApp.Controllers
                 return NotFound();
 
             return Ok(cliente);
+        }
+
+        // GET api/Cliente/ObtenerSocios - Lista paginada de socios con filtros
+        [HttpGet("ObtenerSocios")]
+        public async Task<ActionResult<PagedResult<SocioListDto>>> ObtenerSocios(
+            int page = 1, int pageSize = 20,
+            string orderBy = "Nombre", string orderDir = "asc",
+            string search = "", string filtroEstado = "Todos",
+            bool filtroVenceProximo = false, bool filtroNuevos = false)
+        {
+            var result = await _clienteService.ObtenerSociosAsync(
+                page, pageSize, orderBy, orderDir, search, filtroEstado, filtroVenceProximo, filtroNuevos);
+            
+            // Agregar contadores para las pestañas
+            var contadores = await _clienteService.ObtenerContadoresEstadosAsync();
+            
+            return Ok(new
+            {
+                Items = result.Items,
+                TotalRegistros = result.TotalRegistros,
+                Page = result.Page,
+                PageSize = result.PageSize,
+                contadores = new
+                {
+                    todos = contadores.Todos,
+                    activos = contadores.Activos,
+                    vencidos = contadores.Vencidos,
+                    sinMembresia = contadores.SinMembresia
+                }
+            });
         }
 
         [HttpPost("CreateCliente")]

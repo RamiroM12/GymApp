@@ -38,6 +38,11 @@ namespace GymApp.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
 
+                    b.Property<string>("Dni")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
                     b.Property<string>("Email")
                         .IsRequired()
                         .HasMaxLength(150)
@@ -75,18 +80,21 @@ namespace GymApp.Migrations
                     b.Property<int>("ClienteId")
                         .HasColumnType("integer");
 
-                    b.Property<DateTime>("FechaFin")
-                        .HasColumnType("timestamp with time zone");
+                    b.Property<DateOnly>("FechaFin")
+                        .HasColumnType("date");
 
-                    b.Property<DateTime>("FechaInicio")
-                        .HasColumnType("timestamp with time zone");
+                    b.Property<DateOnly>("FechaInicio")
+                        .HasColumnType("date");
 
                     b.Property<int>("TipoMembresiaId")
                         .HasColumnType("integer");
 
                     b.HasKey("Id");
 
-                    b.HasIndex("ClienteId");
+                    b.HasIndex("ClienteId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_Membresias_UnaActivaPorCliente")
+                        .HasFilter("\"Activa\" = true");
 
                     b.HasIndex("TipoMembresiaId");
 
@@ -166,6 +174,10 @@ namespace GymApp.Migrations
                     b.Property<decimal>("Monto")
                         .HasColumnType("decimal(10,2)");
 
+                    b.Property<string>("RequestId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
                     b.HasKey("Id");
 
                     b.HasIndex("ClienteId");
@@ -173,6 +185,11 @@ namespace GymApp.Migrations
                     b.HasIndex("MembresiaId");
 
                     b.HasIndex("MetodoPagoId");
+
+                    b.HasIndex("RequestId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_Pagos_RequestId_Idempotencia")
+                        .HasFilter("\"RequestId\" IS NOT NULL");
 
                     b.ToTable("Pagos");
                 });

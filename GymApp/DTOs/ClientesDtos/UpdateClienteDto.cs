@@ -15,6 +15,10 @@ namespace GymApp.DTOs.ClientesDtos
         [MaxLength(20)]
         public string Telefono { get; set; } = null!;
 
+        [MaxLength(20)]
+        [Display(Name = "DNI")]
+        public string? Dni { get; set; }
+
         [Required(ErrorMessage = "El email es requerido")]
         [EmailAddress(ErrorMessage = "El formato del email no es válido")]
         [MaxLength(150)]

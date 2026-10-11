@@ -12,6 +12,8 @@
 
         public string Telefono { get; set; } = null!;
 
+        public string Dni { get; set; } = string.Empty;
+
         public DateTime FechaRegistro { get; set; }
 
         public bool Activo { get; set; }

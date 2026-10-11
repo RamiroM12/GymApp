@@ -1,4 +1,5 @@
-﻿using GymApp.Services;
+﻿using GymApp.Helpers;
+using GymApp.Services;
 using Microsoft.AspNetCore.Mvc;
 
 namespace GymApp.Controllers
@@ -7,7 +8,11 @@ namespace GymApp.Controllers
     [Route("api/[controller]")]
     public class ExcelExportController : ControllerBase
     {
+        private const string XlsxContentType =
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
         private readonly IExcelExportService _excelExportService;
+
         public ExcelExportController(IExcelExportService excelExportService)
         {
             _excelExportService = excelExportService;
@@ -20,11 +25,7 @@ namespace GymApp.Controllers
             {
                 var fileContent = await _excelExportService.ExportPaymentsAsync();
 
-                return File(
-                    fileContent, 
-                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", 
-                    "Pagos.xlsx"
-                );
+                return File(fileContent, XlsxContentType, "Pagos.xlsx");
             }
             catch (Exception ex)
             {
@@ -42,14 +43,19 @@ namespace GymApp.Controllers
                     return BadRequest(new { message = "La fecha inicial no puede ser mayor a la fecha final" });
                 }
 
-                var startUtc = DateTime.SpecifyKind(startDate.Date, DateTimeKind.Utc);
-                var endUtc = DateTime.SpecifyKind(endDate.Date.AddDays(1), DateTimeKind.Utc);
+                // startDate/endDate son días elegidos por el usuario en hora
+                // ARGENTINA. Se traducen a las fronteras UTC del rango:
+                // [medianoche ART del primer día, medianoche ART del día siguiente
+                // al último). Convertir esto evita el off-by-one que metía al pago
+                // de las 21:00 ART del último día en el día siguiente UTC.
+                var startUtc = TimeZoneHelper.ArgentinaMidnightToUtc(startDate);
+                var endUtc = TimeZoneHelper.ArgentinaMidnightToUtc(endDate.Date.AddDays(1));
 
                 var fileContent = await _excelExportService.ExportPaymentsAsync(startUtc, endUtc);
 
                 return File(
                     fileContent,
-                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    XlsxContentType,
                     $"Pagos_{startDate:yyyyMMdd}_{endDate:yyyyMMdd}.xlsx"
                 );
             }

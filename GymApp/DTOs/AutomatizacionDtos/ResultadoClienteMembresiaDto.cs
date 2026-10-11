@@ -8,8 +8,8 @@ namespace GymApp.DTOs.AutomatizacionDtos
         
         public int MembresiaId { get; set; }
         public string TipoMembresia { get; set; } = null!;
-        public DateTime FechaInicio { get; set; }
-        public DateTime FechaFin { get; set; }
+        public DateOnly FechaInicio { get; set; }
+        public DateOnly FechaFin { get; set; }
         
         public int PagoId { get; set; }
         public decimal Monto { get; set; }
