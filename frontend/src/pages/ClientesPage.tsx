@@ -3,7 +3,7 @@ import { Button, Card, Input, Badge, Pagination, Select, SkeletonCard } from '..
 import { clienteApi } from '../api';
 import { Cliente, CreateClienteDto } from '../types';
 
-const ITEMS_PER_PAGE = 9;
+const ITEMS_PER_PAGE = 20;
 
 type FiltroActivo = 'todos' | 'activos' | 'inactivos';
 

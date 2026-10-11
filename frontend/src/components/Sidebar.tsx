@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { 
   Users, 
   CreditCard, 
@@ -14,10 +15,13 @@ import { useTheme } from '../context/ThemeContext';
 
 type Page = 'clientes' | 'membresias' | 'tipos-membresia' | 'pagos' | 'nuevo-cliente';
 
-interface SidebarProps {
-  currentPage: Page;
-  onNavigate: (page: Page) => void;
-}
+const pageRoutes: Record<Page, string> = {
+  clientes: '/clientes',
+  membresias: '/membresias',
+  'tipos-membresia': '/tipos-membresia',
+  pagos: '/pagos',
+  'nuevo-cliente': '/clientes/nuevo',
+};
 
 const navItems: { id: Page; label: string; icon: React.ElementType }[] = [
   { id: 'clientes', label: 'Clientes', icon: Users },
@@ -27,13 +31,19 @@ const navItems: { id: Page; label: string; icon: React.ElementType }[] = [
   { id: 'nuevo-cliente', label: 'Nuevo', icon: UserPlus },
 ];
 
-export const Sidebar: React.FC<SidebarProps> = ({ currentPage, onNavigate }) => {
+interface SidebarProps {
+  currentPage: Page;
+}
+
+export const Sidebar: React.FC<SidebarProps> = ({ currentPage }) => {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const { theme, toggleTheme } = useTheme();
+  const navigate = useNavigate();
+  const location = useLocation();
 
   const handleNavClick = (page: Page) => {
-    onNavigate(page);
+    navigate(pageRoutes[page]);
     setMobileOpen(false);
   };
 
@@ -95,10 +105,12 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentPage, onNavigate }) => 
         </div>
 
         {/* Navigation */}
-        <nav className="flex-1 py-4 px-3 space-y-1 overflow-y-auto">
+        <nav className="flex-1 py-4 px-3 space-y-1 overflow-y-auto" aria-label="Navegación principal">
           {navItems.map((item) => {
             const Icon = item.icon;
             const isActive = currentPage === item.id;
+            const href = pageRoutes[item.id];
+            const isCurrentRoute = location.pathname.startsWith(href);
             
             return (
               <button
@@ -107,14 +119,14 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentPage, onNavigate }) => 
                 className={`
                   w-full flex items-center gap-3 px-3 py-2.5 rounded-lg
                   transition-all duration-200
-                  ${isActive 
+                  ${isActive || isCurrentRoute
                     ? 'font-medium shadow-sm' 
                     : 'hover:bg-[var(--bg-tertiary)]'
                   }
                 `}
                 style={{
-                  backgroundColor: isActive ? 'var(--accent)' : 'transparent',
-                  color: isActive ? 'white' : 'var(--text-secondary)',
+                  backgroundColor: (isActive || isCurrentRoute) ? 'var(--accent)' : 'transparent',
+                  color: (isActive || isCurrentRoute) ? 'white' : 'var(--text-secondary)',
                 }}
               >
                 <Icon size={20} className="flex-shrink-0" />

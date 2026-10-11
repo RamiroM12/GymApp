@@ -8,6 +8,7 @@ export interface Pago {
   descripcion: string;
   estado: string;
   clienteNombre?: string;
+  clienteDni?: string;
   membresiaTipo?: string;
   metodoPagoNombre?: string;
 }

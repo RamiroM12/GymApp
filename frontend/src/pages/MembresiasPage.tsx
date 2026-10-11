@@ -1,302 +1,537 @@
-import { useState, useEffect } from 'react';
-import { Button, Card, Input, Badge, Select, Autocomplete, Pagination, SkeletonCard } from '../components/ui';
-import { membresiaApi, clienteApi, tipoMembresiaApi, automatizacionApi } from '../api';
-import { MembresiaDto, Cliente, TipoMembresia } from '../types';
-import { getMembresiaStatus } from '../utils/membresiaStatus';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { Button, Card, Select } from '../components/ui';
+import {
+  membresiaApi,
+  clienteApi,
+  tipoMembresiaApi,
+  automatizacionApi,
+} from '../api';
+import type { Cliente, TipoMembresia } from '../types';
+import { cn } from '@/shared/utils/cn';
+import { METODOS_PAGO, METODO_PAGO_DEFAULT } from '@/constants/metodosPago';
+import { useDebounce } from '../features/socios/hooks/useDebounce';
+import {
+  MembresiasTabs,
+  MembresiasSearch,
+  MembresiasFilters,
+  MembresiasTable,
+  MembresiasPagination,
+} from '../features/socios/components';
+import {
+  calcularContadores,
+  aplicarFiltrosMembresias,
+  paginarMembresias,
+  type MembresiaEstadoTab,
+  type MembresiaOrdenDir,
+  type MembresiaOrdenKey,
+} from '../features/socios/utils/membresiaEstado';
+import {
+  formatDateAR,
+  formatCurrencyAR,
+  parseFechaLocal,
+} from '../features/socios/utils/formatters';
+import type { MembresiaDto } from '../types/membresia';
 
-const ITEMS_PER_PAGE = 9;
+/** Filas por página — mismo tamaño que Clientes */
+const PAGE_SIZE = 20;
 
-type FiltroActivo = 'todos' | 'activos' | 'inactivos';
+/** Pestaña inicial: mostrar solo las activas, como en Clientes */
+const TAB_INICIAL: MembresiaEstadoTab = 'Activas';
 
+/** Orden inicial: las que vencen antes primero (lo que más importa en un gym) */
+const ORDEN_INICIAL: MembresiaOrdenKey = 'fechaFin';
+const DIRECCION_INICIAL: MembresiaOrdenDir = 'asc';
+
+/**
+ * Clave de idempotencia para una compra de membresía.
+ *
+ * `crypto.randomUUID()` necesita un contexto seguro (https o localhost). Como la
+ * app puede llegar a correr en http:// contra una IP de la red del gym, hay un
+ * fallback. No importa que sea criptográficamente fuerte: solo tiene que ser
+ * único para que el backend no confunda dos compras distintas.
+ */
+const nuevoRequestId = (): string => {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `req-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+};
+
+/**
+ * Página de gestión de Membresías.
+ *
+ * Pestañas por estado (Activas / Por vencer / Vencidas / Todas) con contadores,
+ * búsqueda con debounce, ordenamiento controlado asc/desc por vencimiento y
+ * paginación client-side.
+ *
+ * Nota: el backend no expone un endpoint paginado de membresías, así que el
+ * filtro, el orden y la paginación se resuelven en el cliente sobre `getAll()`.
+ */
 export const MembresiasPage: React.FC = () => {
+  const navigate = useNavigate();
+
+  // ── Datos ───────────────────────────────────────────────────────────────
   const [membresias, setMembresias] = useState<MembresiaDto[]>([]);
-  const [clientes, setClientes] = useState<Cliente[]>([]);
-  const [tiposMembresia, setTiposMembresia] = useState<TipoMembresia[]>([]);
   const [loading, setLoading] = useState(true);
-  const [busqueda, setBusqueda] = useState('');
-  const [currentPage, setCurrentPage] = useState(1);
-  const [filtroActivo, setFiltroActivo] = useState<FiltroActivo>('todos');
-  const [error, setError] = useState('');
+  const [isFetching, setIsFetching] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [pendingId, setPendingId] = useState<number | null>(null);
+
+  // ── Filtros y orden ─────────────────────────────────────────────────────
+  const [search, setSearch] = useState('');
+  const [estado, setEstado] = useState<MembresiaEstadoTab>(TAB_INICIAL);
+  const [venceProximo, setVenceProximo] = useState(false);
+  const [ordenPor, setOrdenPor] = useState<MembresiaOrdenKey>(ORDEN_INICIAL);
+  const [ordenDir, setOrdenDir] = useState<MembresiaOrdenDir>(DIRECCION_INICIAL);
+  const [page, setPage] = useState(1);
+
+  const debouncedSearch = useDebounce(search, 300);
+
+  // ── Formulario de venta ─────────────────────────────────────────────────
   const [showForm, setShowForm] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [resultado, setResultado] = useState<string | null>(null);
-  
+  const [formError, setFormError] = useState<string>('');
+  const [formOk, setFormOk] = useState<string>('');
+  const [clientes, setClientes] = useState<Cliente[]>([]);
+  const [tiposMembresia, setTiposMembresia] = useState<TipoMembresia[]>([]);
   const [formData, setFormData] = useState({
-    clienteId: 0,
-    tipoMembresiaId: 0,
-    metodoPagoId: 1,
+    clienteId: '',
+    tipoMembresiaId: '',
+    metodoPagoId: METODO_PAGO_DEFAULT,
   });
 
-  useEffect(() => {
-    loadData();
-  }, []);
+  // Clave de idempotencia de la compra EN CURSO. Es un ref y no un state a
+  // proposito: cambiarlo no debe disparar re-renders, y tiene que sobrevivir
+  // intacto entre un intento fallido y el siguiente. Solo se regenera cuando la
+  // compra se confirma, porque ahi empieza una compra distinta.
+  const requestIdRef = useRef<string>(nuevoRequestId());
 
-  const loadData = async () => {
+  // ── Carga ───────────────────────────────────────────────────────────────
+  const cargarMembresias = useCallback(async (silencioso = false) => {
+    if (silencioso) setIsFetching(true);
+    else setLoading(true);
+
+    setLoadError(null);
+
     try {
-      setLoading(true);
-      const [membresiasData, clientesData, tiposData] = await Promise.all([
-        membresiaApi.getAll(),
-        clienteApi.getAll(),
-        tipoMembresiaApi.getAll(),
-      ]);
-      setMembresias(membresiasData);
-      setClientes(clientesData.filter(c => c.activo));
-      setTiposMembresia(tiposData.filter(t => t.activa));
+      const data = await membresiaApi.getAll();
+      setMembresias(data);
     } catch (err) {
-      console.error('Error cargando datos:', err);
-      setError('Error al cargar datos');
+      console.error('Error cargando membresías:', err);
+      setLoadError(
+        err instanceof Error
+          ? err.message
+          : 'No se pudieron cargar las membresías'
+      );
     } finally {
       setLoading(false);
+      setIsFetching(false);
     }
-  };
+  }, []);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-    setResultado(null);
-
-    if (!formData.clienteId || !formData.tipoMembresiaId) {
-      setError('Debe seleccionar un cliente y un tipo de membresía');
-      return;
-    }
-
-    try {
-      setSaving(true);
-      const data = await automatizacionApi.comprarMembresia(formData);
-      setResultado(`Membresía creada: ${data.tipoMembresia} para ${data.clienteNombre}. Pago: $${data.monto} (${data.metodoPago})`);
-      setShowForm(false);
-      setFormData({ clienteId: 0, tipoMembresiaId: 0, metodoPagoId: 1 });
-      loadData();
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Error al comprar membresía';
-      setError(message);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const toggleActivo = async (membresia: MembresiaDto) => {
-    try {
-      if (membresia.activa) {
-        await membresiaApi.desactivate(membresia.id);
-      } else {
-        await membresiaApi.activate(membresia.id);
-      }
-      loadData();
-    } catch (err) {
-      console.error('Error cambiando estado:', err);
-      alert('Error al cambiar el estado de la membresía');
-    }
-  };
-
-  const membresiasFiltradas = membresias.filter(m => {
-    const nombreCompleto = `${m.clienteNombre}`.toLowerCase();
-    const coincideNombre = nombreCompleto.includes(busqueda.toLowerCase());
-    
-    if (filtroActivo === 'activos') return coincideNombre && m.activa;
-    if (filtroActivo === 'inactivos') return coincideNombre && !m.activa;
-    return coincideNombre;
-  });
-
-  // Paginación
-  const totalPages = Math.ceil(membresiasFiltradas.length / ITEMS_PER_PAGE);
-  const startIndex = (currentPage - 1) * ITEMS_PER_PAGE;
-  const membresiasPaginadas = membresiasFiltradas.slice(startIndex, startIndex + ITEMS_PER_PAGE);
-
-  // Resetear página cuando cambia la búsqueda o filtro
   useEffect(() => {
-    setCurrentPage(1);
-  }, [busqueda, filtroActivo]);
+    void cargarMembresias();
+  }, [cargarMembresias]);
 
-  const filtroOptions = [
-    { value: 'todos', label: 'Todos' },
-    { value: 'activos', label: 'Solo activas' },
-    { value: 'inactivos', label: 'Solo inactivas' },
-  ];
+  useEffect(() => {
+    let cancelado = false;
 
-  const clienteOptions = clientes.map(c => ({
-    value: c.id,
-    label: `${c.nombre} ${c.apellido}`
-  }));
+    (async () => {
+      try {
+        const [clientesData, tiposData] = await Promise.all([
+          clienteApi.getAll(),
+          tipoMembresiaApi.getAll(),
+        ]);
 
-  const clienteSeleccionado = clientes.find(c => c.id === formData.clienteId);
+        if (cancelado) return;
 
-  const tipoOptions = tiposMembresia.map(t => ({
-    value: t.id,
-    label: `${t.nombre} - $${t.precio} (${t.duracionDias} días)`
-  }));
+        setClientes(clientesData.filter((c) => c.activo));
+        setTiposMembresia(tiposData.filter((t) => t.activa));
+      } catch (err) {
+        console.error('Error cargando datos del formulario:', err);
+      }
+    })();
 
-  if (loading) {
-    return (
-      <div className="p-6 max-w-6xl mx-auto">
-        <div className="flex justify-between items-center mb-6">
-          <h1 className="text-2xl font-bold" style={{ color: 'var(--text-primary)' }}>Membresías</h1>
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {Array.from({ length: 6 }).map((_, i) => (
-            <SkeletonCard key={i} />
-          ))}
-        </div>
-      </div>
-    );
-  }
+    return () => {
+      cancelado = true;
+    };
+  }, []);
 
+  // ── Derivados ───────────────────────────────────────────────────────────
+  const contadores = useMemo(() => calcularContadores(membresias), [membresias]);
+
+  const filtradas = useMemo(
+    () =>
+      aplicarFiltrosMembresias(membresias, {
+        search: debouncedSearch,
+        estado,
+        venceProximo,
+        ordenPor,
+        ordenDir,
+      }),
+    [membresias, debouncedSearch, estado, venceProximo, ordenPor, ordenDir]
+  );
+
+  const { visibles, totalPaginas, paginaActual } = useMemo(
+    () => paginarMembresias(filtradas, page, PAGE_SIZE),
+    [filtradas, page]
+  );
+
+  const hayFiltros = Boolean(debouncedSearch.trim()) || estado !== TAB_INICIAL || venceProximo;
+
+  // ── Handlers ────────────────────────────────────────────────────────────
+  const handleTabChange = useCallback((tab: MembresiaEstadoTab) => {
+    setEstado(tab);
+    setPage(1);
+  }, []);
+
+  const handleSearchChange = useCallback((valor: string) => {
+    setSearch(valor);
+    setPage(1);
+  }, []);
+
+  const handleCambiarOrdenPor = useCallback((columna: MembresiaOrdenKey) => {
+    setOrdenPor(columna);
+    setPage(1);
+  }, []);
+
+  const handleAlternarDireccion = useCallback(() => {
+    setOrdenDir((dir) => (dir === 'asc' ? 'desc' : 'asc'));
+    setPage(1);
+  }, []);
+
+  const handleToggleVenceProximo = useCallback(() => {
+    setVenceProximo((valor) => !valor);
+    setPage(1);
+  }, []);
+
+  const handleLimpiarTodo = useCallback(() => {
+    setSearch('');
+    setEstado(TAB_INICIAL);
+    setVenceProximo(false);
+    setOrdenPor(ORDEN_INICIAL);
+    setOrdenDir(DIRECCION_INICIAL);
+    setPage(1);
+  }, []);
+
+  const handleRowClick = useCallback(
+    (membresia: MembresiaDto) => {
+      // El perfil del socio ya muestra el detalle de su membresía
+      navigate(`/clientes/${membresia.clienteId}`);
+    },
+    [navigate]
+  );
+
+  const handleToggleActivo = useCallback(
+    async (membresia: MembresiaDto) => {
+      setPendingId(membresia.id);
+      setActionError(null);
+
+      try {
+        if (membresia.activa) {
+          await membresiaApi.desactivate(membresia.id);
+        } else {
+          await membresiaApi.activate(membresia.id);
+        }
+
+        await cargarMembresias(true);
+      } catch (err) {
+        console.error('Error cambiando el estado de la membresía:', err);
+        setActionError(
+          err instanceof Error
+            ? err.message
+            : 'No se pudo cambiar el estado de la membresía'
+        );
+      } finally {
+        setPendingId(null);
+      }
+    },
+    [cargarMembresias]
+  );
+
+  const handleSubmit = useCallback(
+    async (e: React.FormEvent) => {
+      e.preventDefault();
+
+      setFormError('');
+      setFormOk('');
+
+      const clienteId = Number(formData.clienteId);
+      const tipoMembresiaId = Number(formData.tipoMembresiaId);
+
+      if (!clienteId) {
+        setFormError('Seleccioná un cliente');
+        return;
+      }
+
+      if (!tipoMembresiaId) {
+        setFormError('Seleccioná un tipo de membresía');
+        return;
+      }
+
+      try {
+        setSaving(true);
+
+        const data = await automatizacionApi.comprarMembresia({
+          clienteId,
+          tipoMembresiaId,
+          metodoPagoId: formData.metodoPagoId,
+          // Misma clave mientras el usuario este reintentando la MISMA compra.
+          // Si el request llega al server y la respuesta se pierde (red caiu), el
+          // reintento con la misma clave devuelve el pago original en vez de
+          // cobrar de nuevo. Es lo unico que frena un doble cobro real.
+          requestId: requestIdRef.current,
+        });
+
+        // Compra confirmada: ahora si, la proxima es una compra nueva y necesita
+        // su propia clave.
+        requestIdRef.current = nuevoRequestId();
+
+        // Si la membresia arranca manana es porque el backend esta ACUMULANDO los
+        // dias que le quedaban al cliente, en vez de reemplazarla desde hoy.
+        // Decirlo explicito evita que el empleado piense que se perdio tiempo.
+        const inicio = parseFechaLocal(data.fechaInicio);
+        const acumula = inicio !== null && inicio.getTime() > Date.now();
+
+        setFormOk(
+          data.yaRegistrada
+            ? `Esta compra ya estaba registrada, no se volvió a cobrar. ` +
+              `Membresía ${data.tipoMembresia} para ${data.clienteNombre}, ` +
+              `vigente del ${formatDateAR(data.fechaInicio)} al ${formatDateAR(data.fechaFin)}. ` +
+              `Pago: ${formatCurrencyAR(data.monto)} (${data.metodoPago})`
+            : `Membresía creada: ${data.tipoMembresia} para ${data.clienteNombre}. ` +
+              `Vigente del ${formatDateAR(data.fechaInicio)} al ${formatDateAR(data.fechaFin)}. ` +
+              `${acumula ? 'Los días restantes se acumularon. ' : ''}` +
+              `Pago: ${formatCurrencyAR(data.monto)} (${data.metodoPago})`
+        );
+        setFormData({ clienteId: '', tipoMembresiaId: '', metodoPagoId: METODO_PAGO_DEFAULT });
+
+        await cargarMembresias(true);
+      } catch (err) {
+        console.error('Error comprando membresía:', err);
+        setFormError(
+          err instanceof Error ? err.message : 'Error al comprar la membresía'
+        );
+      } finally {
+        setSaving(false);
+      }
+    },
+    [formData, cargarMembresias]
+  );
+
+  // ── Opciones de los selects ─────────────────────────────────────────────
+  const clienteOptions = useMemo(
+    () =>
+      clientes.map((c) => ({
+        value: c.id,
+        label: `${c.nombre} ${c.apellido}`,
+      })),
+    [clientes]
+  );
+
+  const tipoOptions = useMemo(
+    () =>
+      tiposMembresia.map((t) => ({
+        value: t.id,
+        label: `${t.nombre} — $${t.precio} (${t.duracionDias} días)`,
+      })),
+    [tiposMembresia]
+  );
+
+  // ── Render ──────────────────────────────────────────────────────────────
   return (
     <div className="p-6 max-w-6xl mx-auto">
-      <div className="flex justify-between items-center mb-6">
-        <h1 className="text-2xl font-bold" style={{ color: 'var(--text-primary)' }}>Membresías</h1>
-        <div className="flex gap-2">
-          <Button variant="secondary" onClick={loadData}>
-            Recargar
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
+        <div>
+          <h1
+            className="text-2xl font-bold"
+            style={{ color: 'var(--text-primary)' }}
+          >
+            Membresías
+          </h1>
+          <p
+            className="text-sm mt-1"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            {contadores.todas} membresías · {contadores.porVencer} por vencer ·{' '}
+            {contadores.vencidas} vencidas
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <Button
+            variant="secondary"
+            onClick={() => void cargarMembresias(true)}
+            disabled={isFetching}
+          >
+            {isFetching ? 'Recargando...' : 'Recargar'}
           </Button>
-          <Button onClick={() => setShowForm(!showForm)}>
-            {showForm ? 'Cancelar' : 'Nueva Membresía'}
+          <Button onClick={() => setShowForm((prev) => !prev)}>
+            {showForm ? 'Cancelar' : 'Nueva membresía'}
           </Button>
         </div>
       </div>
 
-      {/* Barra de búsqueda y filtro */}
-      <div className="flex flex-wrap gap-4 mb-6">
-        <Input
-          placeholder="Buscar por nombre de cliente..."
-          value={busqueda}
-          onChange={(e) => setBusqueda(e.target.value)}
-          className="max-w-md"
-        />
-        <div className="w-48">
-          <Select
-            value={filtroActivo}
-            onChange={(e) => setFiltroActivo(e.target.value as FiltroActivo)}
-            options={filtroOptions}
-          />
-        </div>
-      </div>
-
-      {/* Formulario de compra */}
+      {/* Formulario de venta */}
       {showForm && (
-        <Card className="mb-6">
-          <h2 className="text-lg font-semibold mb-4" style={{ color: 'var(--text-primary)' }}>Comprar Nueva Membresía</h2>
+        <Card className="mb-6 border border-gray-200 dark:border-gray-700">
+          <h2
+            className="text-lg font-semibold mb-1"
+            style={{ color: 'var(--text-primary)' }}
+          >
+            Vender membresía
+          </h2>
+          <p
+            className="text-sm mb-4"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            Asociá un plan a un socio activo y registrá el pago.
+          </p>
+
           <form onSubmit={handleSubmit}>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <div>
-                <Autocomplete
-                  label="Cliente"
-                  value={formData.clienteId}
-                  onChange={(value) => setFormData(prev => ({ ...prev, clienteId: value }))}
-                  options={clienteOptions}
-                />
-                {clienteSeleccionado && (
-                  <p className="text-sm -mt-2 mb-4" style={{ color: 'var(--text-muted)' }}>
-                    {clienteSeleccionado.email}
-                  </p>
-                )}
-              </div>
               <Select
-                label="Tipo de Membresía"
-                name="tipoMembresiaId"
-                value={formData.tipoMembresiaId}
-                onChange={(e) => setFormData(prev => ({ ...prev, tipoMembresiaId: parseInt(e.target.value) || 0 }))}
-                options={tipoOptions}
+                label="Cliente"
+                options={clienteOptions}
+                value={formData.clienteId}
+                onChange={(e) =>
+                  setFormData((prev) => ({ ...prev, clienteId: e.target.value }))
+                }
                 required
               />
               <Select
-                label="Método de Pago"
-                name="metodoPagoId"
-                value={formData.metodoPagoId}
-                onChange={(e) => setFormData(prev => ({ ...prev, metodoPagoId: parseInt(e.target.value) || 1 }))}
-                options={[
-                  { value: 1, label: 'Efectivo' },
-                  { value: 2, label: 'Transferencia' },
-                  { value: 3, label: 'Tarjeta' },
-                  { value: 4, label: 'MercadoPago' },
-                ]}
+                label="Plan"
+                options={tipoOptions}
+                value={formData.tipoMembresiaId}
+                onChange={(e) =>
+                  setFormData((prev) => ({
+                    ...prev,
+                    tipoMembresiaId: e.target.value,
+                  }))
+                }
                 required
+              />
+              <Select
+                label="Método de pago"
+                options={METODOS_PAGO}
+                value={formData.metodoPagoId}
+                onChange={(e) =>
+                  setFormData((prev) => ({
+                    ...prev,
+                    metodoPagoId: Number(e.target.value),
+                  }))
+                }
               />
             </div>
-            {error && (
-              <div className="mt-3 p-2 rounded text-sm" style={{ backgroundColor: 'var(--danger)', color: 'white' }}>
-                {error}
+
+            {formError && (
+              <div
+                role="alert"
+                className="mt-4 p-3 rounded-lg text-sm border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 text-red-700 dark:text-red-400"
+              >
+                {formError}
               </div>
             )}
-            {resultado && (
-              <div className="mt-3 p-2 rounded text-sm" style={{ backgroundColor: 'var(--success)', color: 'white' }}>
-                {resultado}
+
+            {formOk && (
+              <div
+                role="status"
+                className="mt-4 p-3 rounded-lg text-sm border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-400"
+              >
+                {formOk}
               </div>
             )}
-            <div className="mt-4">
-              <Button type="submit" disabled={saving}>
-                {saving ? 'Comprando...' : 'Comprar Membresía'}
+
+            <div className="mt-5">
+              <Button type="submit" disabled={saving} className="w-full">
+                {saving ? 'Procesando...' : 'Confirmar venta'}
               </Button>
             </div>
           </form>
         </Card>
       )}
 
-      {error && !showForm && (
-        <div className="mb-4 p-3 rounded-lg" style={{ backgroundColor: 'var(--danger)', color: 'white' }}>
-          {error}
+      {/* Error de carga */}
+      {loadError && (
+        <div
+          role="alert"
+          className="mb-4 p-3 rounded-lg text-sm border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 text-red-700 dark:text-red-400"
+        >
+          {loadError}
         </div>
       )}
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 mt-6">
-        {membresiasPaginadas.map(membresia => (
-          <Card key={membresia.id}>
-            <div className="flex justify-between items-start mb-2">
-              <h3 className="font-semibold text-lg" style={{ color: 'var(--text-primary)' }}>{membresia.clienteNombre || `Cliente #${membresia.clienteId}`}</h3>
-              {(() => {
-                const status = getMembresiaStatus(membresia.fechaFin, membresia.activa);
-                return (
-                  <div className="flex flex-col items-end gap-1">
-                    <Badge variant={status.variant}>{status.label}</Badge>
-                    <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                      {status.daysRemaining !== null && status.daysRemaining > 0
-                        ? `${status.daysRemaining} días restantes`
-                        : status.label}
-                    </span>
-                  </div>
-                );
-              })()}
-            </div>
-            <div className="space-y-1 text-sm">
-              <p style={{ color: 'var(--text-secondary)' }}>
-                <span className="font-medium" style={{ color: 'var(--text-primary)' }}>Email:</span> {membresia.clienteEmail || 'N/A'}
-              </p>
-              <p style={{ color: 'var(--text-secondary)' }}>
-                <span className="font-medium" style={{ color: 'var(--text-primary)' }}>Membresía:</span> {membresia.tipoMembresiaNombre || `Tipo #${membresia.tipoMembresiaId}`}
-              </p>
-              <p style={{ color: 'var(--text-secondary)' }}>
-                <span className="font-medium" style={{ color: 'var(--text-primary)' }}>Inicio:</span> {new Date(membresia.fechaInicio).toLocaleDateString()}
-              </p>
-              <p style={{ color: 'var(--text-secondary)' }}>
-                <span className="font-medium" style={{ color: 'var(--text-primary)' }}>Vence:</span> {new Date(membresia.fechaFin).toLocaleDateString()}
-              </p>
-            </div>
-            <div className="mt-4 pt-3 border-t" style={{ borderColor: 'var(--border-color)' }}>
-              <Button
-                variant={membresia.activa ? 'danger' : 'primary'}
-                onClick={() => toggleActivo(membresia)}
-                className="w-full text-sm"
-              >
-                {membresia.activa ? 'Desactivar' : 'Activar'}
-              </Button>
-            </div>
-          </Card>
-        ))}
+      {/* Error de acción */}
+      {actionError && (
+        <div
+          role="alert"
+          className="mb-4 p-3 rounded-lg text-sm border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 text-amber-700 dark:text-amber-400"
+        >
+          {actionError}
+        </div>
+      )}
+
+      {/* Pestañas por estado */}
+      <MembresiasTabs
+        activeTab={estado}
+        onChange={handleTabChange}
+        contadores={contadores}
+        loading={loading}
+      />
+
+      {/* Búsqueda + ordenamiento */}
+      <div className="flex flex-col sm:flex-row sm:items-start gap-3 mt-4 mb-4">
+        <div className="flex-1 min-w-0">
+          <MembresiasSearch
+            value={search}
+            onChange={handleSearchChange}
+            loading={isFetching}
+          />
+        </div>
+        <MembresiasFilters
+          venceProximo={venceProximo}
+          onToggleVenceProximo={handleToggleVenceProximo}
+          ordenPor={ordenPor}
+          ordenDir={ordenDir}
+          onCambiarOrdenPor={handleCambiarOrdenPor}
+          onAlternarDireccion={handleAlternarDireccion}
+          hayFiltros={hayFiltros}
+          onLimpiarTodo={handleLimpiarTodo}
+        />
       </div>
 
-      {membresiasFiltradas.length === 0 ? (
-        <div className="text-center py-12" style={{ color: 'var(--text-muted)' }}>
-          {busqueda 
-            ? `No se encontraron membresías con "${busqueda}"` 
-            : 'No hay membresías registradas'}
-        </div>
-      ) : (
-        <Pagination
-          currentPage={currentPage}
-          totalPages={totalPages}
-          onPageChange={setCurrentPage}
+      {/* Tabla */}
+      <div
+        className={cn(
+          'bg-white dark:bg-gray-900 rounded-xl overflow-hidden',
+          'border border-gray-200 dark:border-gray-700'
+        )}
+      >
+        <MembresiasTable
+          membresias={visibles}
+          loading={loading || isFetching}
+          onRowClick={handleRowClick}
+          onToggleActivo={handleToggleActivo}
+          pendingId={pendingId}
+          mensajeVacio={
+            hayFiltros
+              ? 'No se encontraron membresías con los filtros actuales'
+              : 'No hay membresías registradas'
+          }
         />
-      )}
+
+        <MembresiasPagination
+          paginaActual={paginaActual}
+          totalPaginas={totalPaginas}
+          totalItems={filtradas.length}
+          pageSize={PAGE_SIZE}
+          loading={isFetching}
+          onPageChange={setPage}
+        />
+      </div>
     </div>
   );
 };

@@ -3,7 +3,7 @@ import { Button, Card, Input, Badge, Pagination, Select, SkeletonCard } from '..
 import { tipoMembresiaApi } from '../api';
 import { TipoMembresia, CreateTipoMembresiaDto } from '../types';
 
-const ITEMS_PER_PAGE = 9;
+const ITEMS_PER_PAGE = 20;
 
 type FiltroActivo = 'todos' | 'activos' | 'inactivos';
 

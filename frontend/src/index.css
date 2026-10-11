@@ -15,6 +15,12 @@
   --success: #10b981;
   --danger: #ef4444;
   --warning: #f59e0b;
+  
+  /* Estados de membresía - OKLCH para mejor consistencia visual */
+  --estado-activo: oklch(55% 0.15 145);        /* Verde */
+  --estado-vencido: oklch(55% 0.22 25);        /* Rojo */
+  --estado-sin-membresia: oklch(55% 0.02 240); /* Gris */
+  --estado-pausado: oklch(65% 0.18 85);        /* Ámbar */
 }
 
 .dark {
@@ -30,6 +36,12 @@
   --success: #34d399;
   --danger: #f87171;
   --warning: #fbbf24;
+  
+  /* Estados en dark mode - mismo hue, distinta luminosidad */
+  --estado-activo: oklch(60% 0.15 145);
+  --estado-vencido: oklch(60% 0.22 25);
+  --estado-sin-membresia: oklch(60% 0.02 240);
+  --estado-pausado: oklch(70% 0.18 85);
 }
 
 body {
@@ -55,4 +67,199 @@ body {
 
 ::-webkit-scrollbar-thumb:hover {
   background: var(--text-secondary);
+}
+
+/* Animaciones */
+@keyframes slide-up {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-slide-up {
+  animation: slide-up 0.3s ease-out;
+}
+
+/* DataTable styles */
+.datatable {
+  @apply w-full;
+}
+
+.datatable-wrapper {
+  @apply overflow-x-auto;
+}
+
+.datatable-table {
+  @apply w-full border-collapse;
+}
+
+.datatable-head {
+  @apply bg-gray-50 dark:bg-gray-800/50;
+}
+
+.datatable-th {
+  @apply px-4 py-3 text-left text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider cursor-pointer select-none transition-colors;
+}
+
+.datatable-th.sortable:hover {
+  @apply bg-gray-100 dark:bg-gray-700;
+}
+
+.datatable-th.sortable:focus {
+  @apply outline-none ring-2 ring-blue-500 ring-offset-2 ring-offset-white dark:ring-offset-gray-900;
+}
+
+.datatable-body {
+  @apply divide-y divide-gray-200 dark:divide-gray-700;
+}
+
+.datatable-tr {
+  @apply transition-colors;
+}
+
+.datatable-tr.clickable:hover {
+  @apply bg-gray-50 dark:bg-gray-800/50;
+}
+
+.datatable-tr.clickable:focus {
+  @apply outline-none ring-2 ring-blue-500 ring-inset;
+}
+
+.datatable-tr.even {
+  @apply bg-gray-50/50 dark:bg-gray-800/30;
+}
+
+.datatable-td {
+  @apply px-4 py-3 text-sm;
+}
+
+.datatable-skeleton {
+  @apply space-y-3;
+}
+
+.datatable-skeleton .skeleton-cell {
+  @apply h-12 bg-gray-200 dark:bg-gray-700 animate-pulse rounded;
+}
+
+.datatable-empty {
+  @apply py-12 text-center;
+}
+
+.datatable-empty .empty-content p {
+  @apply text-gray-500 dark:text-gray-400;
+}
+
+/* Estados de fila */
+.table-row-vencido {
+  @apply bg-red-50 dark:bg-red-900/10;
+}
+
+/*
+ * "Por vencer": fondo ámbar en modo claro. En modo oscuro va TRANSPARENTE.
+ *
+ * Por qué no `dark:bg-amber-900/10`: amber-900 = rgb(120 53 15), tono 22°
+ * (naranja-rojizo). Al 10% sobre un fondo oscuro se leía como ROJO y confundía
+ * con "vencido" (que usa tono 0°). En oscuro el aviso lo llevan la fecha y el
+ * badge, que sí mantienen ámbar visible. No "arreglar" esto subiendo la
+ * opacidad: cualquier ámbar oscuro sobre fondo oscuro termina en marrón.
+ */
+.table-row-vence-pronto {
+  @apply bg-amber-50 dark:bg-transparent;
+}
+
+.table-row-pausado {
+  @apply bg-amber-50 dark:bg-amber-900/10;
+}
+
+/*
+ * Franja cebra de las filas CON color de estado.
+ *
+ * `.datatable-tr.even` (2 clases) le gana en especificidad a `.table-row-*`
+ * (1 clase), así que la cebra grisa pisaría el color de estado y la fila
+ * quedaría sin su tono en las posiciones pares. Cada estado redefine acá SU
+ * propia variante `.even` con un paso más saturado del mismo tono: la fila
+ * conserva su identidad y a la vez alterna como el resto de la tabla.
+ *
+ * Selector de 3 clases para que le gane a `.datatable-tr.even` sin depender
+ * del orden en el archivo.
+ */
+.datatable-tr.table-row-vencido.even {
+  @apply bg-red-100 dark:bg-red-900/20;
+}
+
+/*
+ * Por vencer: en oscuro NO se usa `dark:bg-amber-*` (mismo motivo que arriba:
+ * el ámbar oscuro sobre fondo oscuro termina en marrón rojizo). Se toma el
+ * mismo grano de cebra que `.datatable-tr.even` para que el ritmo de la tabla
+ * siga siendo visible y continuo en modo oscuro.
+ */
+.datatable-tr.table-row-vence-pronto.even {
+  @apply bg-amber-100 dark:bg-gray-800/30;
+}
+
+.datatable-tr.table-row-pausado.even {
+  @apply bg-amber-100 dark:bg-amber-900/20;
+}
+
+/* Badge estado classes - usando OKLCH directamente */
+.badge-estado-activo {
+  @apply bg-[oklch(55%_0.15_145)/0.15] text-[oklch(55%_0.15_145)] border border-[oklch(55%_0.15_145)/0.3];
+  @apply dark:bg-[oklch(60%_0.15_145)/0.15] dark:text-[oklch(60%_0.15_145)] dark:border-[oklch(60%_0.15_145)/0.3];
+}
+
+.badge-estado-vencido {
+  @apply bg-[oklch(55%_0.22_25)/0.15] text-[oklch(55%_0.22_25)] border border-[oklch(55%_0.22_25)/0.3];
+  @apply dark:bg-[oklch(60%_0.22_25)/0.15] dark:text-[oklch(60%_0.22_25)] dark:border-[oklch(60%_0.22_25)/0.3];
+}
+
+.badge-estado-sin-membresia {
+  @apply bg-[oklch(55%_0.02_240)/0.15] text-[oklch(55%_0.02_240)] border border-[oklch(55%_0.02_240)/0.3];
+  @apply dark:bg-[oklch(60%_0.02_240)/0.15] dark:text-[oklch(60%_0.02_240)] dark:border-[oklch(60%_0.02_240)/0.3];
+}
+
+.badge-estado-pausado {
+  @apply bg-[oklch(65%_0.18_85)/0.15] text-[oklch(65%_0.18_85)] border border-[oklch(65%_0.18_85)/0.3];
+  @apply dark:bg-[oklch(70%_0.18_85)/0.15] dark:text-[oklch(70%_0.18_85)] dark:border-[oklch(70%_0.18_85)/0.3];
+}
+
+/*
+ * "Por vencer" NO es un estado del backend (ESE: Activo/Vencido/SinMembresia/
+ * Pausado). Es un subconjunto temporal de Activo que el backend calcula y
+ * manda en `venceProximo3Dias`. Este badge lo pinta ámbar para avisar, pero
+ * el cliente SIGUE siendo Activo para pestañas, filtros y contadores.
+ */
+.badge-estado-vence-pronto {
+  @apply bg-amber-100 text-amber-800 border border-amber-300;
+  @apply dark:bg-amber-900/30 dark:text-amber-400 dark:border-amber-700/50;
+}
+
+/* Focus visible para accesibilidad */
+.focus-visible-ring:focus-visible {
+  @apply outline-none ring-2 ring-blue-500 ring-offset-2 ring-offset-white dark:ring-offset-gray-900;
+}
+
+/* Touch targets mínimos 44x44 (iOS) / 48x48 (Material) */
+.touch-target {
+  @apply min-h-[44px] min-w-[44px] flex items-center justify-center;
+}
+
+.touch-target-lg {
+  @apply min-h-[48px] min-w-[48px] flex items-center justify-center;
+}
+
+/* Utilidades */
+.text-balance {
+  text-wrap: balance;
+}
+
+.truncate-2 {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }

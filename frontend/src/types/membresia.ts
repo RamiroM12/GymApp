@@ -11,7 +11,7 @@ export interface MembresiaDto {
   id: number;
   clienteId: number;
   clienteNombre: string;
-  clienteEmail: string;
+  clienteDni?: string;
   tipoMembresiaId: number;
   tipoMembresiaNombre: string;
   fechaInicio: string;
